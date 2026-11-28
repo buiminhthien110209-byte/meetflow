@@ -128,7 +128,8 @@ function isValidGmail(email) {
 // HỆ THỐNG GỬI MÃ OTP XÁC THỰC EMAIL
 // =========================================
 
-const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
+const SENDER_EMAIL = (process.env.SENDER_EMAIL || '').trim();
 const pendingOTPs = new Map(); // email -> { otp, name, password, expiresAt }
 
 function generateOTP() {
@@ -143,24 +144,27 @@ setInterval(() => {
   }
 }, 120000);
 
-// Gửi email OTP qua Resend API (HTTP — không bị Render block)
+// Gửi email OTP qua Brevo API (HTTP — không bị Render block, gửi đến BẤT KỲ Gmail nào)
 async function sendOTPEmail(toEmail, otpCode, userName) {
-  if (!RESEND_API_KEY) {
-    console.log(`⚠️  RESEND_API_KEY chưa cấu hình. OTP cho ${toEmail}: ${otpCode}`);
+  if (!BREVO_API_KEY) {
+    console.log(`⚠️  BREVO_API_KEY chưa cấu hình. OTP cho ${toEmail}: ${otpCode}`);
     return true; // Cho phép test khi chưa có key
   }
 
-  const res = await fetch('https://api.resend.com/emails', {
+  const senderEmail = SENDER_EMAIL || 'noreply@meetflow.app';
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${RESEND_API_KEY}`,
-      'Content-Type': 'application/json'
+      'api-key': BREVO_API_KEY,
+      'Content-Type': 'application/json',
+      'Accept': 'application/json'
     },
     body: JSON.stringify({
-      from: 'MeetFlow <onboarding@resend.dev>',
-      to: [toEmail],
+      sender: { name: 'MeetFlow', email: senderEmail },
+      to: [{ email: toEmail, name: userName }],
       subject: `${otpCode} — Mã xác thực MeetFlow`,
-      html: `
+      htmlContent: `
         <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:460px;margin:0 auto;padding:32px 24px;background:#fff;">
           <div style="text-align:center;margin-bottom:28px;">
             <h2 style="margin:0;color:#4f46e5;font-size:22px;">🎓 MeetFlow</h2>
@@ -181,7 +185,7 @@ async function sendOTPEmail(toEmail, otpCode, userName) {
 
   if (!res.ok) {
     const errBody = await res.text();
-    console.error('❌ Lỗi gửi email Resend:', errBody);
+    console.error('❌ Lỗi gửi email Brevo:', errBody);
     return false;
   }
   console.log(`📧 Đã gửi OTP đến ${toEmail}`);
