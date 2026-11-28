@@ -7,6 +7,7 @@ const compression = require('compression');
 
 const crypto = require('crypto');
 const fs = require('fs');
+const { MongoClient } = require('mongodb');
 
 // Đọc file .env nếu có (dành cho môi trường nội bộ)
 if (fs.existsSync(path.join(__dirname, '.env'))) {
@@ -28,17 +29,14 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*' },
-  // Tối ưu Socket.IO: bỏ qua long-polling, dùng WebSocket trực tiếp
   transports: ['websocket'],
   pingTimeout: 30000,
   pingInterval: 15000,
   maxHttpBufferSize: 1e6
 });
 
-// Nén Gzip/Brotli toàn bộ response — giảm 60-80% kích thước truyền tải
 app.use(compression());
 
-// Phục vụ file tĩnh có bộ nhớ đệm (Cache) 7 ngày để tải siêu tốc
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '7d',
   etag: true,
@@ -46,38 +44,71 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 app.use(express.json());
 
-// Endpoint phục vụ favicon.ico chuẩn cho mọi trình duyệt (Chrome, Edge, Safari)
 app.get('/favicon.ico', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'favicon.svg'));
 });
 
 // =========================================
-// QUẢN LÝ TÀI KHOẢN GMAIL & XÁC THỰC MẬT KHẨU
+// MONGODB ATLAS — LƯU TÀI KHOẢN VĨNH VIỄN
 // =========================================
 
-const USERS_FILE = path.join(__dirname, 'data', 'users.json');
-if (!fs.existsSync(path.join(__dirname, 'data'))) {
-  fs.mkdirSync(path.join(__dirname, 'data'), { recursive: true });
-}
+const MONGO_URI = (process.env.MONGODB_URI || '').trim();
+let usersCollection = null;
 
-let users = {};
-try {
-  if (fs.existsSync(USERS_FILE)) {
-    users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+async function connectMongoDB() {
+  if (!MONGO_URI) {
+    console.log('⚠️  MONGODB_URI chưa cấu hình. Tài khoản sẽ bị mất khi server restart.');
+    return;
   }
-} catch (e) {
-  users = {};
-}
-
-function saveUsers() {
   try {
-    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8');
-  } catch (e) {
-    console.error('Lỗi ghi file users.json:', e);
+    const client = new MongoClient(MONGO_URI);
+    await client.connect();
+    const db = client.db('meetflow');
+    usersCollection = db.collection('users');
+    
+    // Tạo index trên email để tìm kiếm nhanh
+    await usersCollection.createIndex({ email: 1 }, { unique: true });
+    
+    console.log('✅ Đã kết nối MongoDB Atlas — Tài khoản được lưu vĩnh viễn!');
+  } catch (err) {
+    console.error('❌ Lỗi kết nối MongoDB:', err.message);
+    usersCollection = null;
   }
 }
 
-// Hàm mã hóa mật khẩu an toàn (PBKDF2 + salt ngẫu nhiên)
+// Hàm tìm user (MongoDB hoặc fallback RAM)
+let usersRAM = {}; // fallback khi không có MongoDB
+
+async function findUser(email) {
+  if (usersCollection) {
+    return await usersCollection.findOne({ email });
+  }
+  return usersRAM[email] || null;
+}
+
+async function createUser(userData) {
+  if (usersCollection) {
+    await usersCollection.insertOne(userData);
+  } else {
+    usersRAM[userData.email] = userData;
+  }
+}
+
+async function updateUserLogin(email) {
+  if (usersCollection) {
+    await usersCollection.updateOne(
+      { email },
+      { $set: { lastLogin: new Date().toISOString() } }
+    );
+  } else if (usersRAM[email]) {
+    usersRAM[email].lastLogin = new Date().toISOString();
+  }
+}
+
+// =========================================
+// MÃ HÓA MẬT KHẨU AN TOÀN
+// =========================================
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
@@ -89,7 +120,6 @@ function verifyPassword(password, salt, hash) {
   return checkHash === hash;
 }
 
-// Kiểm tra Gmail hợp lệ
 function isValidGmail(email) {
   return email.endsWith('@gmail.com') && /^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(email);
 }
@@ -97,7 +127,7 @@ function isValidGmail(email) {
 // =========================================
 // API: ĐĂNG KÝ TÀI KHOẢN MỚI
 // =========================================
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   try {
     const { email, password, name } = req.body || {};
 
@@ -121,7 +151,8 @@ app.post('/api/auth/register', (req, res) => {
     }
 
     // Kiểm tra email đã tồn tại chưa
-    if (users[cleanEmail]) {
+    const existing = await findUser(cleanEmail);
+    if (existing) {
       return res.status(400).json({ error: 'Địa chỉ Gmail này đã được đăng ký. Vui lòng đăng nhập!' });
     }
 
@@ -137,22 +168,20 @@ app.post('/api/auth/register', (req, res) => {
       lastLogin: new Date().toISOString()
     };
 
-    users[cleanEmail] = user;
-    saveUsers();
+    await createUser(user);
 
     console.log(`🎉 [ĐĂNG KÝ TÀI KHOẢN MỚI] ${user.name} (${user.email})`);
 
     res.json({
       success: true,
       message: 'Đăng ký tài khoản thành công!',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name
-      }
+      user: { id: user.id, email: user.email, name: user.name }
     });
   } catch (error) {
     console.error('Lỗi register:', error);
+    if (error.code === 11000) {
+      return res.status(400).json({ error: 'Địa chỉ Gmail này đã được đăng ký!' });
+    }
     res.status(500).json({ error: 'Đã có lỗi xảy ra khi tạo tài khoản.' });
   }
 });
@@ -160,7 +189,7 @@ app.post('/api/auth/register', (req, res) => {
 // =========================================
 // API: ĐĂNG NHẬP BẰNG EMAIL + MẬT KHẨU
 // =========================================
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body || {};
 
@@ -175,7 +204,7 @@ app.post('/api/auth/login', (req, res) => {
     }
 
     // Tìm tài khoản
-    const user = users[cleanEmail];
+    const user = await findUser(cleanEmail);
     if (!user) {
       return res.status(400).json({ error: 'Tài khoản Gmail này chưa được đăng ký. Vui lòng tạo tài khoản mới!' });
     }
@@ -186,19 +215,14 @@ app.post('/api/auth/login', (req, res) => {
     }
 
     // Cập nhật lần đăng nhập cuối
-    user.lastLogin = new Date().toISOString();
-    saveUsers();
+    await updateUserLogin(cleanEmail);
 
     console.log(`👋 [ĐĂNG NHẬP THÀNH CÔNG] ${user.name} (${user.email})`);
 
     res.json({
       success: true,
       message: `Chào mừng ${user.name} quay lại!`,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name
-      }
+      user: { id: user.id, email: user.email, name: user.name }
     });
   } catch (error) {
     console.error('Lỗi login:', error);
@@ -206,8 +230,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 });
 
-// Quản lý phòng: roomId -> { hostSocketId, hostUsername, roomMode }
-// roomMode: 'classroom' (Lớp học) | 'meeting' (Cuộc họp) | 'interview' (Phỏng vấn)
+// Quản lý phòng
 const rooms = new Map();
 
 // ========== API ==========
@@ -421,12 +444,22 @@ io.on('connection', (socket) => {
 // ========== Khởi động server ==========
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log('');
-  console.log('╔══════════════════════════════════════╗');
-  console.log('║        🚀 MeetFlow Server            ║');
-  console.log(`║   http://localhost:${PORT}              ║`);
-  console.log('║   Sẵn sàng nhận kết nối!             ║');
-  console.log('╚══════════════════════════════════════╝');
-  console.log('');
+
+// Kết nối MongoDB trước, sau đó mới khởi động server
+connectMongoDB().then(() => {
+  server.listen(PORT, () => {
+    console.log('');
+    console.log('╔══════════════════════════════════════╗');
+    console.log('║        🚀 MeetFlow Server            ║');
+    console.log(`║   http://localhost:${PORT}              ║`);
+    console.log('║   Sẵn sàng nhận kết nối!             ║');
+    console.log('╚══════════════════════════════════════╝');
+    console.log('');
+  });
+}).catch(err => {
+  console.error('Lỗi khởi động:', err.message);
+  // Vẫn khởi động server (fallback RAM) dù MongoDB lỗi
+  server.listen(PORT, () => {
+    console.log(`⚠️  Server khởi động KHÔNG có MongoDB — port ${PORT}`);
+  });
 });
