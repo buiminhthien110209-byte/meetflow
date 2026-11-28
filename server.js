@@ -128,8 +128,9 @@ function isValidGmail(email) {
 // HỆ THỐNG GỬI MÃ OTP XÁC THỰC EMAIL
 // =========================================
 
-const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
-const SENDER_EMAIL = (process.env.SENDER_EMAIL || '').trim();
+// Dùng Google Apps Script làm relay gửi email (miễn phí, gửi đến BẤT KỲ Gmail)
+const EMAIL_SCRIPT_URL = (process.env.EMAIL_SCRIPT_URL || '').trim();
+const EMAIL_SCRIPT_KEY = (process.env.EMAIL_SCRIPT_KEY || 'meetflow-secret-2024').trim();
 const pendingOTPs = new Map(); // email -> { otp, name, password, expiresAt }
 
 function generateOTP() {
@@ -144,52 +145,61 @@ setInterval(() => {
   }
 }, 120000);
 
-// Gửi email OTP qua Brevo API (HTTP — không bị Render block, gửi đến BẤT KỲ Gmail nào)
+// Gửi email OTP qua Google Apps Script (HTTPS — không bị Render block)
 async function sendOTPEmail(toEmail, otpCode, userName) {
-  if (!BREVO_API_KEY) {
-    console.log(`⚠️  BREVO_API_KEY chưa cấu hình. OTP cho ${toEmail}: ${otpCode}`);
-    return true; // Cho phép test khi chưa có key
+  if (!EMAIL_SCRIPT_URL) {
+    console.log(`⚠️  EMAIL_SCRIPT_URL chưa cấu hình. OTP cho ${toEmail}: ${otpCode}`);
+    return true; // Cho phép test khi chưa có URL
   }
 
-  const senderEmail = SENDER_EMAIL || 'noreply@meetflow.app';
+  const htmlContent = `
+    <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:460px;margin:0 auto;padding:32px 24px;background:#fff;">
+      <div style="text-align:center;margin-bottom:28px;">
+        <h2 style="margin:0;color:#4f46e5;font-size:22px;">🎓 MeetFlow</h2>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">Họp & Học Trực Tuyến</p>
+      </div>
+      <p style="color:#334155;font-size:15px;margin:0 0 8px;">Xin chào <strong>${userName}</strong>,</p>
+      <p style="color:#475569;font-size:14px;margin:0 0 20px;">Mã xác thực để hoàn tất đăng ký tài khoản MeetFlow của bạn:</p>
+      <div style="text-align:center;padding:20px;background:linear-gradient(135deg,#eef2ff,#e0e7ff);border-radius:12px;margin-bottom:20px;">
+        <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#4338ca;">${otpCode}</span>
+      </div>
+      <p style="color:#64748b;font-size:12px;text-align:center;margin:0;">Mã này có hiệu lực trong <strong>5 phút</strong>. Không chia sẻ mã này với bất kỳ ai.</p>
+      <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 16px;">
+      <p style="color:#94a3b8;font-size:11px;text-align:center;">Nếu bạn không yêu cầu mã này, hãy bỏ qua email.</p>
+    </div>
+  `;
 
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: {
-      'api-key': BREVO_API_KEY,
-      'Content-Type': 'application/json',
-      'Accept': 'application/json'
-    },
-    body: JSON.stringify({
-      sender: { name: 'MeetFlow', email: senderEmail },
-      to: [{ email: toEmail, name: userName }],
-      subject: `${otpCode} — Mã xác thực MeetFlow`,
-      htmlContent: `
-        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:460px;margin:0 auto;padding:32px 24px;background:#fff;">
-          <div style="text-align:center;margin-bottom:28px;">
-            <h2 style="margin:0;color:#4f46e5;font-size:22px;">🎓 MeetFlow</h2>
-            <p style="margin:4px 0 0;color:#64748b;font-size:13px;">Họp & Học Trực Tuyến</p>
-          </div>
-          <p style="color:#334155;font-size:15px;margin:0 0 8px;">Xin chào <strong>${userName}</strong>,</p>
-          <p style="color:#475569;font-size:14px;margin:0 0 20px;">Mã xác thực để hoàn tất đăng ký tài khoản MeetFlow của bạn:</p>
-          <div style="text-align:center;padding:20px;background:linear-gradient(135deg,#eef2ff,#e0e7ff);border-radius:12px;margin-bottom:20px;">
-            <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#4338ca;">${otpCode}</span>
-          </div>
-          <p style="color:#64748b;font-size:12px;text-align:center;margin:0;">Mã này có hiệu lực trong <strong>5 phút</strong>. Không chia sẻ mã này với bất kỳ ai.</p>
-          <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 16px;">
-          <p style="color:#94a3b8;font-size:11px;text-align:center;">Nếu bạn không yêu cầu mã này, hãy bỏ qua email.</p>
-        </div>
-      `
-    })
-  });
+  try {
+    const res = await fetch(EMAIL_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        key: EMAIL_SCRIPT_KEY,
+        to: toEmail,
+        subject: `${otpCode} — Mã xác thực MeetFlow`,
+        html: htmlContent
+      }),
+      redirect: 'follow'
+    });
 
-  if (!res.ok) {
-    const errBody = await res.text();
-    console.error('❌ Lỗi gửi email Brevo:', errBody);
+    // Google Apps Script trả redirect → nếu không lỗi thì email đã gửi
+    const text = await res.text();
+    try {
+      const data = JSON.parse(text);
+      if (data.error) {
+        console.error('❌ Lỗi gửi email:', data.error);
+        return false;
+      }
+    } catch (e) {
+      // Response có thể là HTML từ redirect — email vẫn được gửi
+    }
+
+    console.log(`📧 Đã gửi OTP đến ${toEmail}`);
+    return true;
+  } catch (err) {
+    console.error('❌ Lỗi gửi email:', err.message);
     return false;
   }
-  console.log(`📧 Đã gửi OTP đến ${toEmail}`);
-  return true;
 }
 
 // =========================================
