@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
+const compression = require('compression');
 
 const { Resend } = require('resend');
 const fs = require('fs');
@@ -26,13 +27,22 @@ if (fs.existsSync(path.join(__dirname, '.env'))) {
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: '*' }
+  cors: { origin: '*' },
+  // Tối ưu Socket.IO: bỏ qua long-polling, dùng WebSocket trực tiếp
+  transports: ['websocket'],
+  pingTimeout: 30000,
+  pingInterval: 15000,
+  maxHttpBufferSize: 1e6
 });
 
-// Phục vụ file tĩnh có bộ nhớ đệm (Cache) để tải siêu tốc
+// Nén Gzip/Brotli toàn bộ response — giảm 60-80% kích thước truyền tải
+app.use(compression());
+
+// Phục vụ file tĩnh có bộ nhớ đệm (Cache) 7 ngày để tải siêu tốc
 app.use(express.static(path.join(__dirname, 'public'), {
-  maxAge: '1d',
-  etag: true
+  maxAge: '7d',
+  etag: true,
+  immutable: true
 }));
 app.use(express.json());
 

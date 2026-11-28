@@ -119,7 +119,7 @@ function initClock() {
   }
 
   updateTime();
-  setInterval(updateTime, 1000);
+  setInterval(updateTime, 30000); // Cập nhật mỗi 30 giây (thay vì mỗi giây) để tiết kiệm CPU
 }
 
 // =========================================

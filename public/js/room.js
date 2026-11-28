@@ -36,6 +36,9 @@ let wbSize = 3;
 let lastWbX = 0;
 let lastWbY = 0;
 
+// Debounce timer cho updateParticipantsList
+let _participantsUpdateTimer = null;
+
 // Cấu hình WebRTC tối ưu đường truyền cực nhanh:
 // Ưu tiên Google STUN & Cloudflare STUN (đặt server tại Đông Nam Á / Việt Nam)
 const rtcConfig = {
@@ -156,7 +159,12 @@ async function initMedia() {
 // =========================================
 
 function connectSocket() {
-  socket = io();
+  socket = io({
+    transports: ['websocket'],
+    upgrade: false,
+    reconnectionAttempts: 5,
+    reconnectionDelay: 1000
+  });
 
   const isCreator = sessionStorage.getItem('meetflow-creator') === 'true';
   const savedMode = sessionStorage.getItem('meetflow-room-mode') || 'classroom';
@@ -1013,6 +1021,15 @@ function openParticipantsTab() {
 }
 
 function updateParticipantsList() {
+  // Debounce: gom nhiều lần gọi liên tiếp thành 1 lần duy nhất (chống lag/đơ DOM)
+  if (_participantsUpdateTimer) return;
+  _participantsUpdateTimer = requestAnimationFrame(() => {
+    _participantsUpdateTimer = null;
+    _doUpdateParticipantsList();
+  });
+}
+
+function _doUpdateParticipantsList() {
   const container = document.getElementById('participants-list');
   if (!container) return;
 
@@ -1208,21 +1225,25 @@ function startTimer() {
 }
 
 function showToast(message) {
-  const existing = document.querySelector('.toast');
-  if (existing) existing.remove();
-
-  const toast = document.createElement('div');
-  toast.className = 'toast';
-  toast.textContent = message;
-  document.body.appendChild(toast);
+  let toast = document.querySelector('.toast');
+  if (toast) {
+    toast.textContent = message;
+    toast.classList.add('show');
+  } else {
+    toast = document.createElement('div');
+    toast.className = 'toast';
+    toast.textContent = message;
+    document.body.appendChild(toast);
+  }
 
   requestAnimationFrame(() => {
     toast.classList.add('show');
   });
 
-  setTimeout(() => {
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => {
     toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 300);
+    setTimeout(() => { if (toast.parentNode) toast.remove(); }, 300);
   }, 3000);
 }
 

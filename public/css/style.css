@@ -73,11 +73,10 @@ a {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.95);
   border-bottom: 1px solid var(--border-color);
   padding: 12px 0;
+  will-change: transform;
 }
 
 .nav-container {
@@ -232,6 +231,7 @@ a {
   pointer-events: none;
   z-index: 0;
   transform: translateZ(0);
+  will-change: transform;
 }
 
 .hero-container {
@@ -830,8 +830,7 @@ a {
   bottom: 12px;
   left: 12px;
   right: 12px;
-  background: rgba(15, 23, 42, 0.8);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.9);
   padding: 8px 14px;
   border-radius: var(--radius-sm);
   display: flex;
@@ -987,9 +986,7 @@ a {
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(8, 10, 15, 0.85);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(8, 10, 15, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1191,8 +1188,7 @@ a {
   border-radius: 16px;
   overflow: hidden;
   border: 1.5px solid #222838;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  transition: var(--transition);
+  contain: layout style paint;
 }
 
 .video-container video {
@@ -1200,6 +1196,7 @@ a {
   height: 100%;
   object-fit: cover;
   display: block;
+  will-change: contents;
 }
 
 .video-container.local {
@@ -1211,9 +1208,7 @@ a {
   bottom: 12px;
   left: 12px;
   padding: 6px 14px;
-  background: rgba(10, 12, 18, 0.85);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(10, 12, 18, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -1259,8 +1254,10 @@ a {
   border-left: 1px solid #1f2533;
   display: flex;
   flex-direction: column;
-  transition: width 0.25s ease;
+  transition: width 0.2s ease;
   flex-shrink: 0;
+  will-change: width;
+  contain: layout style;
 }
 
 .chat-panel.open {
