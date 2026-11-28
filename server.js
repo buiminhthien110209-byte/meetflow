@@ -4,7 +4,7 @@ const { Server } = require('socket.io');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 
-const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
 const fs = require('fs');
 
 // Đọc file .env nếu có (dành cho môi trường nội bộ)
@@ -70,28 +70,23 @@ function saveUsers() {
 // Lưu trữ mã OTP tạm thời trong RAM: email -> { code, name, expiresAt }
 const pendingOtps = new Map();
 
-// Cấu hình Nodemailer gửi Gmail
-let mailTransporter = null;
-const gmailUser = (process.env.GMAIL_USER || '').trim();
-const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+// =========================================
+// CẤU HÌNH GỬI EMAIL QUA RESEND HTTPS API
+// (Render Free chặn cổng SMTP 25/465/587
+//  nhưng KHÔNG chặn HTTPS cổng 443)
+// =========================================
+const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+let resendClient = null;
 
-if (gmailUser && gmailPass) {
-  mailTransporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true, // SSL port 465 kết nối ngay tức thì, tránh bị chặn cổng trên Cloud
-    auth: {
-      user: gmailUser,
-      pass: gmailPass
-    },
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 6000
-  });
-  console.log(`📧 Đã kích hoạt Gmail SMTP: ${gmailUser}`);
+if (RESEND_API_KEY) {
+  resendClient = new Resend(RESEND_API_KEY);
+  console.log('📧 Đã kích hoạt gửi email qua Resend HTTPS API (không bị chặn trên Render Free).');
 } else {
-  console.log('ℹ️ GMAIL_USER và GMAIL_APP_PASSWORD chưa được cấu hình. Hệ thống sẽ hiển thị mã OTP trực tiếp để thử nghiệm thuận tiện.');
+  console.log('ℹ️ RESEND_API_KEY chưa được cấu hình. Hệ thống sẽ hiển thị mã OTP trực tiếp để thử nghiệm.');
 }
+
+// Địa chỉ gửi đi (dùng domain miễn phí của Resend nếu chưa có domain riêng)
+const MAIL_FROM = process.env.MAIL_FROM || 'MeetFlow <onboarding@resend.dev>';
 
 // API 1: Gửi mã OTP xác nhận đến Gmail (chỉ chấp nhận @gmail.com)
 app.post('/api/auth/send-otp', async (req, res) => {
@@ -126,12 +121,12 @@ app.post('/api/auth/send-otp', async (req, res) => {
     console.log(`=========================================\n`);
 
     let mailSent = false;
-    if (mailTransporter) {
+    if (resendClient) {
       try {
-        const mailPromise = mailTransporter.sendMail({
-          from: `"MeetFlow" <${gmailUser}>`,
-          to: cleanEmail,
-          subject: `[MeetFlow] Mã xác nhận tạo tài khoản / đăng nhập: ${otpCode}`,
+        const { data, error } = await resendClient.emails.send({
+          from: MAIL_FROM,
+          to: [cleanEmail],
+          subject: `[MeetFlow] Mã xác nhận đăng nhập / tạo tài khoản: ${otpCode}`,
           html: `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 480px; margin: 0 auto; padding: 28px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
               <div style="text-align: center; margin-bottom: 24px;">
@@ -159,14 +154,14 @@ app.post('/api/auth/send-otp', async (req, res) => {
           `
         });
 
-        // Trên Render gói Free, các cổng SMTP (25, 465, 587) bị tường lửa chặn
-        // Giới hạn thời gian thử tối đa 2.5 giây để KHÔNG BAO GIỜ làm đơ/lag giao diện người dùng
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout or blocked on free host')), 2500));
-        await Promise.race([mailPromise, timeoutPromise]);
-        mailSent = true;
-        console.log(`✅ Đã gửi thư OTP thành công tới: ${cleanEmail}`);
+        if (error) {
+          console.error('Resend trả về lỗi:', error);
+        } else {
+          mailSent = true;
+          console.log(`✅ Đã gửi email OTP thành công tới ${cleanEmail} (Resend ID: ${data.id})`);
+        }
       } catch (err) {
-        console.warn('⚠️ Render chặn cổng SMTP hoặc lỗi gửi mail:', err.message);
+        console.error('Lỗi gửi email qua Resend:', err.message);
       }
     }
 
