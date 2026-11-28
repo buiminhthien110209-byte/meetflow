@@ -822,8 +822,6 @@ function startOTPCountdown() {
   update();
   otpCountdownTimer = setInterval(update, 1000);
 }
-  }
-}
 
 // Hiển thị thông báo Toast nhẹ
 function showAuthToast(msg, type = 'info') {
