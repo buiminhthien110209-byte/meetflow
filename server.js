@@ -170,32 +170,37 @@ async function sendOTPEmail(toEmail, otpCode, userName) {
   `;
 
   try {
+    // Gửi không kèm Content-Type header để Apps Script nhận body đúng
+    const payload = JSON.stringify({
+      key: EMAIL_SCRIPT_KEY,
+      to: toEmail,
+      subject: `${otpCode} — Mã xác thực MeetFlow`,
+      html: htmlContent
+    });
+
     const res = await fetch(EMAIL_SCRIPT_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        key: EMAIL_SCRIPT_KEY,
-        to: toEmail,
-        subject: `${otpCode} — Mã xác thực MeetFlow`,
-        html: htmlContent
-      }),
+      body: payload,
       redirect: 'follow'
     });
 
     // Google Apps Script trả redirect → nếu không lỗi thì email đã gửi
     const text = await res.text();
+    console.log(`📧 Apps Script response (${res.status}):`, text.substring(0, 200));
+    
     try {
       const data = JSON.parse(text);
       if (data.error) {
         console.error('❌ Lỗi gửi email:', data.error);
         return false;
       }
+      console.log(`✅ Đã gửi OTP đến ${toEmail}`);
+      return true;
     } catch (e) {
       // Response có thể là HTML từ redirect — email vẫn được gửi
+      console.log(`📧 Đã gửi OTP đến ${toEmail} (redirect response)`);
+      return true;
     }
-
-    console.log(`📧 Đã gửi OTP đến ${toEmail}`);
-    return true;
   } catch (err) {
     console.error('❌ Lỗi gửi email:', err.message);
     return false;
