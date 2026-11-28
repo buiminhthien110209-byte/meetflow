@@ -493,72 +493,123 @@
 
       <!-- Form Đăng ký -->
       <div id="auth-form-register" style="display: none;">
-        <div class="auth-header">
-          <div class="auth-icon-circle" style="background: #ecfdf5; color: #10b981;">
-            <i class="fas fa-user-plus"></i>
+        <!-- Bước 1: Nhập thông tin -->
+        <div id="register-step-info">
+          <div class="auth-header">
+            <div class="auth-icon-circle" style="background: #ecfdf5; color: #10b981;">
+              <i class="fas fa-user-plus"></i>
+            </div>
+            <h3>Tạo tài khoản mới</h3>
+            <p>Hệ thống chỉ chấp nhận tài khoản <strong>@gmail.com</strong></p>
           </div>
-          <h3>Tạo tài khoản mới</h3>
-          <p>Hệ thống chỉ chấp nhận tài khoản <strong>@gmail.com</strong></p>
+
+          <form onsubmit="handleSendOTP(event)" class="auth-form">
+            <div class="input-field-wrapper">
+              <i class="fas fa-user input-icon"></i>
+              <input 
+                type="text" 
+                id="register-name" 
+                placeholder="Tên hiển thị (ví dụ: Minh Thiện)" 
+                class="modern-input"
+                maxlength="40"
+                minlength="2"
+                required
+              >
+            </div>
+
+            <div class="input-field-wrapper" style="margin-top: 14px;">
+              <i class="fas fa-envelope input-icon"></i>
+              <input 
+                type="email" 
+                id="register-email" 
+                placeholder="Địa chỉ Gmail (...@gmail.com)" 
+                class="modern-input"
+                required
+              >
+            </div>
+
+            <div class="input-field-wrapper" style="margin-top: 14px;">
+              <i class="fas fa-lock input-icon"></i>
+              <input 
+                type="password" 
+                id="register-password" 
+                placeholder="Mật khẩu (tối thiểu 6 ký tự)" 
+                class="modern-input"
+                minlength="6"
+                required
+              >
+            </div>
+
+            <div class="input-field-wrapper" style="margin-top: 14px;">
+              <i class="fas fa-shield-halved input-icon"></i>
+              <input 
+                type="password" 
+                id="register-confirm" 
+                placeholder="Nhập lại mật khẩu" 
+                class="modern-input"
+                minlength="6"
+                required
+              >
+            </div>
+            <div id="register-error" class="auth-error-hint" style="display: none;"></div>
+
+            <button type="submit" id="btn-send-otp" class="btn-auth-submit" style="background: linear-gradient(135deg, #10b981, #06b6d4);">
+              <i class="fas fa-paper-plane"></i>
+              <span>Gửi mã xác thực về Gmail</span>
+            </button>
+          </form>
+
+          <div class="auth-switch-action">
+            Đã có tài khoản? <button type="button" class="btn-auth-text" onclick="switchAuthTab('login')">Đăng nhập</button>
+          </div>
         </div>
 
-        <form onsubmit="handleRegister(event)" class="auth-form">
-          <div class="input-field-wrapper">
-            <i class="fas fa-user input-icon"></i>
-            <input 
-              type="text" 
-              id="register-name" 
-              placeholder="Tên hiển thị (ví dụ: Minh Thiện)" 
-              class="modern-input"
-              maxlength="40"
-              minlength="2"
-              required
-            >
+        <!-- Bước 2: Nhập mã OTP -->
+        <div id="register-step-otp" style="display: none;">
+          <div class="auth-header">
+            <div class="auth-icon-circle" style="background: #eff6ff; color: #3b82f6;">
+              <i class="fas fa-envelope-open-text"></i>
+            </div>
+            <h3>Nhập mã xác thực</h3>
+            <p>Mã 6 chữ số đã được gửi đến<br><strong id="otp-sent-email">email@gmail.com</strong></p>
           </div>
 
-          <div class="input-field-wrapper" style="margin-top: 14px;">
-            <i class="fas fa-envelope input-icon"></i>
-            <input 
-              type="email" 
-              id="register-email" 
-              placeholder="Địa chỉ Gmail (...@gmail.com)" 
-              class="modern-input"
-              required
-            >
+          <form onsubmit="handleVerifyOTP(event)" class="auth-form">
+            <div class="input-field-wrapper">
+              <i class="fas fa-key input-icon"></i>
+              <input 
+                type="text" 
+                id="register-otp" 
+                placeholder="Nhập mã 6 chữ số" 
+                class="modern-input otp-input"
+                maxlength="6"
+                pattern="[0-9]{6}"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                required
+              >
+            </div>
+            <div id="otp-error" class="auth-error-hint" style="display: none;"></div>
+
+            <button type="submit" id="btn-verify-otp" class="btn-auth-submit">
+              <i class="fas fa-check-circle"></i>
+              <span>Xác thực & Tạo tài khoản</span>
+            </button>
+          </form>
+
+          <div class="auth-back-action">
+            <button type="button" class="btn-auth-text" onclick="resendOTP()">
+              <i class="fas fa-rotate-right"></i> Gửi lại mã
+            </button>
+            <span style="color: var(--text-muted);">•</span>
+            <button type="button" class="btn-auth-text" onclick="backToRegisterInfo()">
+              <i class="fas fa-arrow-left"></i> Quay lại
+            </button>
           </div>
 
-          <div class="input-field-wrapper" style="margin-top: 14px;">
-            <i class="fas fa-lock input-icon"></i>
-            <input 
-              type="password" 
-              id="register-password" 
-              placeholder="Mật khẩu (tối thiểu 6 ký tự)" 
-              class="modern-input"
-              minlength="6"
-              required
-            >
+          <div class="otp-timer-hint" id="otp-timer-hint" style="text-align:center;margin-top:12px;font-size:12px;color:var(--text-muted);">
+            Mã có hiệu lực trong <strong id="otp-countdown">5:00</strong>
           </div>
-
-          <div class="input-field-wrapper" style="margin-top: 14px;">
-            <i class="fas fa-shield-halved input-icon"></i>
-            <input 
-              type="password" 
-              id="register-confirm" 
-              placeholder="Nhập lại mật khẩu" 
-              class="modern-input"
-              minlength="6"
-              required
-            >
-          </div>
-          <div id="register-error" class="auth-error-hint" style="display: none;"></div>
-
-          <button type="submit" id="btn-register" class="btn-auth-submit" style="background: linear-gradient(135deg, #10b981, #06b6d4);">
-            <i class="fas fa-user-plus"></i>
-            <span>Tạo tài khoản</span>
-          </button>
-        </form>
-
-        <div class="auth-switch-action">
-          Đã có tài khoản? <button type="button" class="btn-auth-text" onclick="switchAuthTab('login')">Đăng nhập</button>
         </div>
       </div>
     </div>

@@ -473,6 +473,11 @@ function switchAuthTab(tab) {
     tabLogin.classList.remove('active');
     formRegister.style.display = 'block';
     formLogin.style.display = 'none';
+    // Reset về bước 1 khi chuyển tab
+    const stepInfo = document.getElementById('register-step-info');
+    const stepOtp = document.getElementById('register-step-otp');
+    if (stepInfo) stepInfo.style.display = 'block';
+    if (stepOtp) stepOtp.style.display = 'none';
     const nameInput = document.getElementById('register-name');
     if (nameInput) nameInput.focus();
   }
@@ -568,9 +573,14 @@ async function handleLogin(e) {
 }
 
 // =========================================
-// ĐĂNG KÝ TÀI KHOẢN MỚI
+// ĐĂNG KÝ TÀI KHOẢN MỚI (2 BƯỚC: Gửi OTP → Xác thực)
 // =========================================
-async function handleRegister(e) {
+
+let pendingRegisterEmail = '';
+let otpCountdownTimer = null;
+
+// Bước 1: Gửi mã OTP về Gmail
+async function handleSendOTP(e) {
   if (e) e.preventDefault();
 
   const nameInput = document.getElementById('register-name');
@@ -578,7 +588,7 @@ async function handleRegister(e) {
   const passwordInput = document.getElementById('register-password');
   const confirmInput = document.getElementById('register-confirm');
   const errEl = document.getElementById('register-error');
-  const btnRegister = document.getElementById('btn-register');
+  const btnSend = document.getElementById('btn-send-otp');
 
   const name = nameInput ? nameInput.value.trim() : '';
   const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
@@ -614,14 +624,14 @@ async function handleRegister(e) {
     return;
   }
 
-  btnRegister.disabled = true;
-  btnRegister.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang tạo tài khoản...';
+  btnSend.disabled = true;
+  btnSend.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang gửi mã xác thực...';
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const res = await fetch('/api/auth/register', {
+    const res = await fetch('/api/auth/send-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password, name }),
@@ -637,27 +647,181 @@ async function handleRegister(e) {
     }
 
     if (!res.ok || !data.success) {
-      throw new Error(data.error || 'Đăng ký thất bại.');
+      throw new Error(data.error || 'Gửi mã xác thực thất bại.');
     }
 
-    // Lưu thông tin người dùng vào LocalStorage
-    localStorage.setItem('meetflow-user', JSON.stringify(data.user));
-    closeAuthModal();
-    checkAuthState();
-    showAuthToast(`Chào mừng ${data.user.name}! Tạo tài khoản thành công.`, 'success');
+    // Chuyển sang bước 2: Nhập OTP
+    pendingRegisterEmail = email;
+    document.getElementById('register-step-info').style.display = 'none';
+    document.getElementById('register-step-otp').style.display = 'block';
+    document.getElementById('otp-sent-email').textContent = email;
+    
+    const otpInput = document.getElementById('register-otp');
+    if (otpInput) { otpInput.value = ''; otpInput.focus(); }
+    
+    const otpErr = document.getElementById('otp-error');
+    if (otpErr) otpErr.style.display = 'none';
+
+    startOTPCountdown();
+    showAuthToast('Mã xác thực đã được gửi đến Gmail của bạn!', 'success');
+
   } catch (err) {
     clearTimeout(timeoutId);
     if (errEl) {
       if (err.name === 'AbortError') {
         errEl.textContent = 'Máy chủ đang khởi động lại. Vui lòng thử lại sau 5 giây!';
       } else {
-        errEl.textContent = err.message || 'Lỗi đăng ký.';
+        errEl.textContent = err.message || 'Lỗi gửi mã xác thực.';
       }
       errEl.style.display = 'block';
     }
   } finally {
-    btnRegister.disabled = false;
-    btnRegister.innerHTML = '<i class="fas fa-user-plus"></i> <span>Tạo tài khoản</span>';
+    btnSend.disabled = false;
+    btnSend.innerHTML = '<i class="fas fa-paper-plane"></i> <span>Gửi mã xác thực về Gmail</span>';
+  }
+}
+
+// Bước 2: Xác thực OTP và tạo tài khoản
+async function handleVerifyOTP(e) {
+  if (e) e.preventDefault();
+
+  const otpInput = document.getElementById('register-otp');
+  const errEl = document.getElementById('otp-error');
+  const btnVerify = document.getElementById('btn-verify-otp');
+
+  const otp = otpInput ? otpInput.value.trim() : '';
+
+  if (errEl) errEl.style.display = 'none';
+
+  if (!otp || otp.length !== 6) {
+    if (errEl) {
+      errEl.textContent = 'Vui lòng nhập đúng mã 6 chữ số.';
+      errEl.style.display = 'block';
+    }
+    if (otpInput) otpInput.focus();
+    return;
+  }
+
+  btnVerify.disabled = true;
+  btnVerify.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang xác thực...';
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const res = await fetch('/api/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: pendingRegisterEmail, otp }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (parseErr) {
+      throw new Error('Máy chủ đang khởi động lại. Vui lòng thử lại!');
+    }
+
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Xác thực thất bại.');
+    }
+
+    // Thành công: lưu user và đăng nhập
+    if (otpCountdownTimer) clearInterval(otpCountdownTimer);
+    localStorage.setItem('meetflow-user', JSON.stringify(data.user));
+    closeAuthModal();
+    checkAuthState();
+    showAuthToast(`Chào mừng ${data.user.name}! Tạo tài khoản thành công.`, 'success');
+
+    // Reset form
+    backToRegisterInfo();
+
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (errEl) {
+      if (err.name === 'AbortError') {
+        errEl.textContent = 'Máy chủ đang khởi động lại. Vui lòng thử lại!';
+      } else {
+        errEl.textContent = err.message || 'Lỗi xác thực.';
+      }
+      errEl.style.display = 'block';
+    }
+  } finally {
+    btnVerify.disabled = false;
+    btnVerify.innerHTML = '<i class="fas fa-check-circle"></i> <span>Xác thực & Tạo tài khoản</span>';
+  }
+}
+
+// Gửi lại mã OTP
+async function resendOTP() {
+  const nameInput = document.getElementById('register-name');
+  const passwordInput = document.getElementById('register-password');
+  const name = nameInput ? nameInput.value.trim() : '';
+  const password = passwordInput ? passwordInput.value : '';
+
+  if (!pendingRegisterEmail || !name || !password) {
+    backToRegisterInfo();
+    return;
+  }
+
+  const otpErr = document.getElementById('otp-error');
+  if (otpErr) otpErr.style.display = 'none';
+
+  try {
+    const res = await fetch('/api/auth/send-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: pendingRegisterEmail, password, name })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Gửi lại mã thất bại.');
+    }
+
+    startOTPCountdown();
+    showAuthToast('Mã xác thực mới đã được gửi lại!', 'success');
+    const otpInput = document.getElementById('register-otp');
+    if (otpInput) { otpInput.value = ''; otpInput.focus(); }
+
+  } catch (err) {
+    if (otpErr) {
+      otpErr.textContent = err.message || 'Gửi lại mã thất bại.';
+      otpErr.style.display = 'block';
+    }
+  }
+}
+
+// Quay lại bước 1
+function backToRegisterInfo() {
+  document.getElementById('register-step-info').style.display = 'block';
+  document.getElementById('register-step-otp').style.display = 'none';
+  if (otpCountdownTimer) clearInterval(otpCountdownTimer);
+}
+
+// Đếm ngược thời gian OTP
+function startOTPCountdown() {
+  if (otpCountdownTimer) clearInterval(otpCountdownTimer);
+  let seconds = 300; // 5 phút
+  const el = document.getElementById('otp-countdown');
+  if (!el) return;
+
+  function update() {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    el.textContent = `${m}:${s.toString().padStart(2, '0')}`;
+    if (seconds <= 0) {
+      clearInterval(otpCountdownTimer);
+      el.textContent = 'Hết hạn';
+      el.style.color = '#ef4444';
+    }
+    seconds--;
+  }
+  update();
+  otpCountdownTimer = setInterval(update, 1000);
+}
   }
 }
 
