@@ -5,7 +5,7 @@ const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 const compression = require('compression');
 
-const { Resend } = require('resend');
+const crypto = require('crypto');
 const fs = require('fs');
 
 // Đọc file .env nếu có (dành cho môi trường nội bộ)
@@ -52,7 +52,7 @@ app.get('/favicon.ico', (req, res) => {
 });
 
 // =========================================
-// QUẢN LÝ TÀI KHOẢN GMAIL & XÁC THỰC OTP
+// QUẢN LÝ TÀI KHOẢN GMAIL & XÁC THỰC MẬT KHẨU
 // =========================================
 
 const USERS_FILE = path.join(__dirname, 'data', 'users.json');
@@ -77,170 +77,74 @@ function saveUsers() {
   }
 }
 
-// Lưu trữ mã OTP tạm thời trong RAM: email -> { code, name, expiresAt }
-const pendingOtps = new Map();
-
-// =========================================
-// CẤU HÌNH GỬI EMAIL QUA RESEND HTTPS API
-// (Render Free chặn cổng SMTP 25/465/587
-//  nhưng KHÔNG chặn HTTPS cổng 443)
-// =========================================
-const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
-let resendClient = null;
-
-if (RESEND_API_KEY) {
-  resendClient = new Resend(RESEND_API_KEY);
-  console.log('📧 Đã kích hoạt gửi email qua Resend HTTPS API (không bị chặn trên Render Free).');
-} else {
-  console.log('ℹ️ RESEND_API_KEY chưa được cấu hình. Hệ thống sẽ hiển thị mã OTP trực tiếp để thử nghiệm.');
+// Hàm mã hóa mật khẩu an toàn (PBKDF2 + salt ngẫu nhiên)
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
+  return { salt, hash };
 }
 
-// Địa chỉ gửi đi (dùng domain miễn phí của Resend nếu chưa có domain riêng)
-const MAIL_FROM = process.env.MAIL_FROM || 'MeetFlow <onboarding@resend.dev>';
+function verifyPassword(password, salt, hash) {
+  const checkHash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
+  return checkHash === hash;
+}
 
-// API 1: Gửi mã OTP xác nhận đến Gmail (chỉ chấp nhận @gmail.com)
-app.post('/api/auth/send-otp', async (req, res) => {
+// Kiểm tra Gmail hợp lệ
+function isValidGmail(email) {
+  return email.endsWith('@gmail.com') && /^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(email);
+}
+
+// =========================================
+// API: ĐĂNG KÝ TÀI KHOẢN MỚI
+// =========================================
+app.post('/api/auth/register', (req, res) => {
   try {
-    const { email, name } = req.body || {};
-    if (!email || typeof email !== 'string') {
-      return res.status(400).json({ error: 'Vui lòng nhập địa chỉ Gmail.' });
+    const { email, password, name } = req.body || {};
+
+    if (!email || !password || !name) {
+      return res.status(400).json({ error: 'Vui lòng điền đầy đủ Tên, Gmail và Mật khẩu.' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
 
-    // KIỂM TRA NGHIÊM NGẶT: Chỉ cho phép tài khoản có đuôi @gmail.com
-    if (!cleanEmail.endsWith('@gmail.com') || !/^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(cleanEmail)) {
+    if (!cleanName || cleanName.length < 2) {
+      return res.status(400).json({ error: 'Tên hiển thị phải có ít nhất 2 ký tự.' });
+    }
+
+    if (!isValidGmail(cleanEmail)) {
       return res.status(400).json({ error: 'Hệ thống chỉ chấp nhận địa chỉ email @gmail.com hợp lệ!' });
     }
 
-    // Tạo mã 6 số ngẫu nhiên
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // Hiệu lực 5 phút
-
-    pendingOtps.set(cleanEmail, {
-      code: otpCode,
-      name: name ? name.trim() : '',
-      expiresAt
-    });
-
-    console.log(`\n=========================================`);
-    console.log(`🔑 [MÃ XÁC THỰC MEETFLOW GMAIL]`);
-    console.log(`   Địa chỉ: ${cleanEmail}`);
-    console.log(`   Mã OTP:  ${otpCode}`);
-    console.log(`   Hết hạn: 5 phút`);
-    console.log(`=========================================\n`);
-
-    let mailSent = false;
-    if (resendClient) {
-      try {
-        const { data, error } = await resendClient.emails.send({
-          from: MAIL_FROM,
-          to: [cleanEmail],
-          subject: `[MeetFlow] Mã xác nhận đăng nhập / tạo tài khoản: ${otpCode}`,
-          html: `
-            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 480px; margin: 0 auto; padding: 28px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
-              <div style="text-align: center; margin-bottom: 24px;">
-                <h2 style="color: #4f46e5; margin: 0; font-size: 26px;">MeetFlow</h2>
-                <p style="color: #64748b; font-size: 14px; margin: 4px 0 0;">Nền tảng họp & lớp học trực tuyến</p>
-              </div>
-              <p style="font-size: 15px; color: #1e293b; margin-bottom: 8px;">Xin chào <strong>${name ? name.trim() : 'bạn'}</strong>,</p>
-              <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 20px;">
-                Bạn vừa yêu cầu mã xác nhận để đăng nhập / tạo tài khoản MeetFlow bằng địa chỉ Gmail này.
-              </p>
-              <div style="text-align: center; margin: 28px 0;">
-                <div style="display: inline-block; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #4f46e5; background: #e0e7ff; padding: 14px 32px; border-radius: 12px; border: 1px dashed #6366f1;">
-                  ${otpCode}
-                </div>
-              </div>
-              <p style="font-size: 13px; color: #64748b; text-align: center; line-height: 1.5;">
-                Mã xác nhận có hiệu lực trong vòng <strong>5 phút</strong>.<br>
-                Tuyệt đối không chia sẻ mã này cho bất kỳ ai khác.
-              </p>
-              <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0;">
-              <p style="font-size: 12px; color: #94a3b8; text-align: center; margin: 0;">
-                Nếu bạn không gửi yêu cầu này, vui lòng bỏ qua email.
-              </p>
-            </div>
-          `
-        });
-
-        if (error) {
-          console.error('Resend trả về lỗi:', error);
-        } else {
-          mailSent = true;
-          console.log(`✅ Đã gửi email OTP thành công tới ${cleanEmail} (Resend ID: ${data.id})`);
-        }
-      } catch (err) {
-        console.error('Lỗi gửi email qua Resend:', err.message);
-      }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Mật khẩu phải có ít nhất 6 ký tự.' });
     }
+
+    // Kiểm tra email đã tồn tại chưa
+    if (users[cleanEmail]) {
+      return res.status(400).json({ error: 'Địa chỉ Gmail này đã được đăng ký. Vui lòng đăng nhập!' });
+    }
+
+    // Tạo tài khoản mới
+    const { salt, hash } = hashPassword(password);
+    const user = {
+      id: uuidv4().substring(0, 10),
+      email: cleanEmail,
+      name: cleanName,
+      salt,
+      hash,
+      createdAt: new Date().toISOString(),
+      lastLogin: new Date().toISOString()
+    };
+
+    users[cleanEmail] = user;
+    saveUsers();
+
+    console.log(`🎉 [ĐĂNG KÝ TÀI KHOẢN MỚI] ${user.name} (${user.email})`);
 
     res.json({
       success: true,
-      message: mailSent 
-        ? 'Mã xác nhận 6 chữ số đã được gửi vào Gmail của bạn!' 
-        : 'Mã xác nhận đã được tạo thành công!',
-      mailSent,
-      // Trả về demoCode nếu chưa cấu hình Gmail App Password trên server để có thể test ngay
-      demoCode: !mailSent ? otpCode : undefined
-    });
-  } catch (error) {
-    console.error('Lỗi send-otp:', error);
-    res.status(500).json({ error: 'Đã có lỗi xảy ra khi tạo mã xác nhận.' });
-  }
-});
-
-// API 2: Xác thực mã OTP và Tạo tài khoản / Đăng nhập
-app.post('/api/auth/verify-otp', (req, res) => {
-  try {
-    const { email, code, name } = req.body || {};
-    if (!email || !code) {
-      return res.status(400).json({ error: 'Vui lòng cung cấp Gmail và mã xác nhận.' });
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const record = pendingOtps.get(cleanEmail);
-
-    if (!record) {
-      return res.status(400).json({ error: 'Mã xác nhận không tồn tại hoặc bạn chưa yêu cầu gửi mã.' });
-    }
-
-    if (Date.now() > record.expiresAt) {
-      pendingOtps.delete(cleanEmail);
-      return res.status(400).json({ error: 'Mã xác nhận đã hết hạn (5 phút). Vui lòng yêu cầu mã mới.' });
-    }
-
-    if (record.code !== code.toString().trim()) {
-      return res.status(400).json({ error: 'Mã xác nhận không chính xác. Vui lòng thử lại.' });
-    }
-
-    // Xác thực thành công -> Hủy mã OTP
-    pendingOtps.delete(cleanEmail);
-
-    // Tìm hoặc tạo tài khoản mới
-    let user = users[cleanEmail];
-    const finalName = (name && name.trim()) || record.name || (user ? user.name : cleanEmail.split('@')[0]);
-
-    if (!user) {
-      user = {
-        id: uuidv4().substring(0, 10),
-        email: cleanEmail,
-        name: finalName,
-        createdAt: new Date().toISOString(),
-        lastLogin: new Date().toISOString()
-      };
-      users[cleanEmail] = user;
-      saveUsers();
-      console.log(`🎉 [TẠO TÀI KHOẢN MỚI THÀNH CÔNG] ${user.name} (${user.email})`);
-    } else {
-      user.name = finalName;
-      user.lastLogin = new Date().toISOString();
-      saveUsers();
-      console.log(`👋 [ĐĂNG NHẬP GMAIL THÀNH CÔNG] ${user.name} (${user.email})`);
-    }
-
-    res.json({
-      success: true,
+      message: 'Đăng ký tài khoản thành công!',
       user: {
         id: user.id,
         email: user.email,
@@ -248,8 +152,57 @@ app.post('/api/auth/verify-otp', (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Lỗi verify-otp:', error);
-    res.status(500).json({ error: 'Đã có lỗi xảy ra khi xác thực mã.' });
+    console.error('Lỗi register:', error);
+    res.status(500).json({ error: 'Đã có lỗi xảy ra khi tạo tài khoản.' });
+  }
+});
+
+// =========================================
+// API: ĐĂNG NHẬP BẰNG EMAIL + MẬT KHẨU
+// =========================================
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Vui lòng nhập Gmail và Mật khẩu.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!isValidGmail(cleanEmail)) {
+      return res.status(400).json({ error: 'Hệ thống chỉ chấp nhận địa chỉ email @gmail.com!' });
+    }
+
+    // Tìm tài khoản
+    const user = users[cleanEmail];
+    if (!user) {
+      return res.status(400).json({ error: 'Tài khoản Gmail này chưa được đăng ký. Vui lòng tạo tài khoản mới!' });
+    }
+
+    // Kiểm tra mật khẩu
+    if (!verifyPassword(password, user.salt, user.hash)) {
+      return res.status(400).json({ error: 'Mật khẩu không chính xác. Vui lòng thử lại!' });
+    }
+
+    // Cập nhật lần đăng nhập cuối
+    user.lastLogin = new Date().toISOString();
+    saveUsers();
+
+    console.log(`👋 [ĐĂNG NHẬP THÀNH CÔNG] ${user.name} (${user.email})`);
+
+    res.json({
+      success: true,
+      message: `Chào mừng ${user.name} quay lại!`,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name
+      }
+    });
+  } catch (error) {
+    console.error('Lỗi login:', error);
+    res.status(500).json({ error: 'Đã có lỗi xảy ra khi đăng nhập.' });
   }
 });
 

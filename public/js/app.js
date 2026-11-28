@@ -383,10 +383,8 @@ function setupAudioMeter(stream) {
 }
 
 // =========================================
-// XÁC THỰC TÀI KHOẢN GMAIL & MÃ OTP
+// XÁC THỰC TÀI KHOẢN GMAIL & MẬT KHẨU
 // =========================================
-let authPendingEmail = '';
-let authPendingName = '';
 
 // Kiểm tra trạng thái đăng nhập từ localStorage
 function checkAuthState() {
@@ -434,24 +432,50 @@ function openAuthModal() {
   const modal = document.getElementById('auth-modal');
   if (!modal) return;
 
-  // Reset về bước 1
-  document.getElementById('auth-step-email').style.display = 'block';
-  document.getElementById('auth-step-otp').style.display = 'none';
-  
-  const errEmail = document.getElementById('auth-email-error');
-  const errOtp = document.getElementById('auth-otp-error');
-  if (errEmail) errEmail.style.display = 'none';
-  if (errOtp) errOtp.style.display = 'none';
+  // Reset errors
+  const errLogin = document.getElementById('login-error');
+  const errRegister = document.getElementById('register-error');
+  if (errLogin) errLogin.style.display = 'none';
+  if (errRegister) errRegister.style.display = 'none';
 
   modal.style.display = 'flex';
-  const nameInput = document.getElementById('auth-name-input');
-  if (nameInput) nameInput.focus();
+  switchAuthTab('login');
 }
 
 // Đóng modal đăng nhập
 function closeAuthModal() {
   const modal = document.getElementById('auth-modal');
   if (modal) modal.style.display = 'none';
+}
+
+// Chuyển tab Đăng nhập / Đăng ký
+function switchAuthTab(tab) {
+  const tabLogin = document.getElementById('auth-tab-login');
+  const tabRegister = document.getElementById('auth-tab-register');
+  const formLogin = document.getElementById('auth-form-login');
+  const formRegister = document.getElementById('auth-form-register');
+
+  // Ẩn errors
+  const errLogin = document.getElementById('login-error');
+  const errRegister = document.getElementById('register-error');
+  if (errLogin) errLogin.style.display = 'none';
+  if (errRegister) errRegister.style.display = 'none';
+
+  if (tab === 'login') {
+    tabLogin.classList.add('active');
+    tabRegister.classList.remove('active');
+    formLogin.style.display = 'block';
+    formRegister.style.display = 'none';
+    const emailInput = document.getElementById('login-email');
+    if (emailInput) emailInput.focus();
+  } else {
+    tabRegister.classList.add('active');
+    tabLogin.classList.remove('active');
+    formRegister.style.display = 'block';
+    formLogin.style.display = 'none';
+    const nameInput = document.getElementById('register-name');
+    if (nameInput) nameInput.focus();
+  }
 }
 
 // Bật/tắt dropdown tài khoản
@@ -471,138 +495,46 @@ function logoutUser() {
   showAuthToast('Đã đăng xuất tài khoản.', 'info');
 }
 
-// Bước 1: Gửi mã OTP về Gmail
-async function handleSendOtp(e) {
+// =========================================
+// ĐĂNG NHẬP
+// =========================================
+async function handleLogin(e) {
   if (e) e.preventDefault();
   
-  const nameInput = document.getElementById('auth-name-input');
-  const emailInput = document.getElementById('auth-email-input');
-  const errEmail = document.getElementById('auth-email-error');
-  const btnSend = document.getElementById('btn-send-otp');
+  const emailInput = document.getElementById('login-email');
+  const passwordInput = document.getElementById('login-password');
+  const errEl = document.getElementById('login-error');
+  const btnLogin = document.getElementById('btn-login');
 
-  const name = nameInput ? nameInput.value.trim() : '';
   const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
+  const password = passwordInput ? passwordInput.value : '';
 
-  if (errEmail) errEmail.style.display = 'none';
+  if (errEl) errEl.style.display = 'none';
 
-  // Kiểm tra chỉ chấp nhận Gmail
   if (!email.endsWith('@gmail.com')) {
-    if (errEmail) {
-      errEmail.textContent = 'Chỉ chấp nhận địa chỉ email kết thúc bằng @gmail.com';
-      errEmail.style.display = 'block';
+    if (errEl) {
+      errEl.textContent = 'Chỉ chấp nhận địa chỉ email kết thúc bằng @gmail.com';
+      errEl.style.display = 'block';
     }
     emailInput.focus();
     return;
   }
 
-  btnSend.disabled = true;
-  btnSend.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang gửi mã...';
+  btnLogin.disabled = true;
+  btnLogin.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang đăng nhập...';
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
 
   try {
-    const res = await fetch('/api/auth/send-otp', {
+    const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, name }),
+      body: JSON.stringify({ email, password }),
       signal: controller.signal
     });
     clearTimeout(timeoutId);
-    let data;
-    try {
-      data = await res.json();
-    } catch (parseErr) {
-      throw new Error('Máy chủ đang khởi động lại hoặc bảo trì. Vui lòng bấm thử lại sau vài giây!');
-    }
 
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Không thể gửi mã xác nhận.');
-    }
-
-    authPendingEmail = email;
-    authPendingName = name || email.split('@')[0];
-
-    // Chuyển sang bước 2
-    document.getElementById('auth-step-email').style.display = 'none';
-    document.getElementById('auth-step-otp').style.display = 'block';
-
-    const targetEmailEl = document.getElementById('auth-target-email');
-    if (targetEmailEl) targetEmailEl.textContent = email;
-
-    // Nếu có mã gợi ý (khi môi trường Render chặn SMTP), hiển thị mã để người dùng đăng nhập ngay lập tức
-    const demoBox = document.getElementById('auth-demo-hint');
-    if (demoBox) {
-      if (data.demoCode) {
-        demoBox.innerHTML = `
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-            <span><i class="fas fa-shield-halved"></i> Mã xác nhận của bạn: <strong style="font-size: 17px; letter-spacing: 2px;">${data.demoCode}</strong></span>
-            <button type="button" onclick="document.getElementById('auth-otp-input').value='${data.demoCode}'" style="background: rgba(255,255,255,0.25); border: none; padding: 4px 10px; border-radius: 6px; color: inherit; font-size: 12px; font-weight: 700; cursor: pointer;">Tự điền</button>
-          </div>
-          <small style="opacity: 0.85; font-weight: normal; margin-top: 4px; display: block;">Mã đã tạo an toàn, bạn có thể bấm "Tự điền" hoặc gõ 6 số để hoàn tất.</small>
-        `;
-        demoBox.style.display = 'block';
-      } else {
-        demoBox.style.display = 'none';
-      }
-    }
-
-    const otpInput = document.getElementById('auth-otp-input');
-    if (otpInput) {
-      otpInput.value = '';
-      otpInput.focus();
-    }
-
-    showAuthToast('Đã gửi mã xác thực về Gmail!', 'success');
-  } catch (err) {
-    clearTimeout(timeoutId);
-    if (errEmail) {
-      if (err.name === 'AbortError') {
-        errEmail.textContent = 'Máy chủ đang khởi động lại hoặc kết nối mạng chậm. Vui lòng bấm thử lại sau 5 giây!';
-      } else {
-        errEmail.textContent = err.message || 'Lỗi gửi mã OTP.';
-      }
-      errEmail.style.display = 'block';
-    }
-  } finally {
-    btnSend.disabled = false;
-    btnSend.innerHTML = '<i class="fas fa-paper-plane"></i> <span>Gửi mã xác nhận qua Gmail</span>';
-  }
-}
-
-// Bước 2: Xác thực mã OTP
-async function handleVerifyOtp(e) {
-  if (e) e.preventDefault();
-
-  const otpInput = document.getElementById('auth-otp-input');
-  const errOtp = document.getElementById('auth-otp-error');
-  const btnVerify = document.getElementById('btn-verify-otp');
-
-  const code = otpInput ? otpInput.value.trim() : '';
-  if (errOtp) errOtp.style.display = 'none';
-
-  if (!code || code.length !== 6) {
-    if (errOtp) {
-      errOtp.textContent = 'Vui lòng nhập đủ 6 chữ số mã xác nhận.';
-      errOtp.style.display = 'block';
-    }
-    otpInput.focus();
-    return;
-  }
-
-  btnVerify.disabled = true;
-  btnVerify.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang xác thực...';
-
-  try {
-    const res = await fetch('/api/auth/verify-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: authPendingEmail,
-        code,
-        name: authPendingName
-      })
-    });
     let data;
     try {
       data = await res.json();
@@ -611,44 +543,122 @@ async function handleVerifyOtp(e) {
     }
 
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Mã xác nhận không chính xác.');
+      throw new Error(data.error || 'Đăng nhập thất bại.');
     }
 
     // Lưu thông tin người dùng vào LocalStorage
     localStorage.setItem('meetflow-user', JSON.stringify(data.user));
     closeAuthModal();
     checkAuthState();
-    showAuthToast(`Xin chào ${data.user.name || 'bạn'}! Đăng nhập thành công.`, 'success');
+    showAuthToast(`Xin chào ${data.user.name}! Đăng nhập thành công.`, 'success');
   } catch (err) {
-    if (errOtp) {
-      errOtp.textContent = err.message || 'Mã xác thực không hợp lệ hoặc đã hết hạn.';
-      errOtp.style.display = 'block';
+    clearTimeout(timeoutId);
+    if (errEl) {
+      if (err.name === 'AbortError') {
+        errEl.textContent = 'Máy chủ đang khởi động lại. Vui lòng thử lại sau 5 giây!';
+      } else {
+        errEl.textContent = err.message || 'Lỗi đăng nhập.';
+      }
+      errEl.style.display = 'block';
     }
   } finally {
-    btnVerify.disabled = false;
-    btnVerify.innerHTML = '<i class="fas fa-check-circle"></i> <span>Xác nhận & Hoàn tất</span>';
+    btnLogin.disabled = false;
+    btnLogin.innerHTML = '<i class="fas fa-right-to-bracket"></i> <span>Đăng nhập</span>';
   }
 }
 
-// Gửi lại mã OTP
-async function resendOtp() {
-  if (!authPendingEmail) {
-    backToEmailStep();
+// =========================================
+// ĐĂNG KÝ TÀI KHOẢN MỚI
+// =========================================
+async function handleRegister(e) {
+  if (e) e.preventDefault();
+
+  const nameInput = document.getElementById('register-name');
+  const emailInput = document.getElementById('register-email');
+  const passwordInput = document.getElementById('register-password');
+  const confirmInput = document.getElementById('register-confirm');
+  const errEl = document.getElementById('register-error');
+  const btnRegister = document.getElementById('btn-register');
+
+  const name = nameInput ? nameInput.value.trim() : '';
+  const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
+  const password = passwordInput ? passwordInput.value : '';
+  const confirm = confirmInput ? confirmInput.value : '';
+
+  if (errEl) errEl.style.display = 'none';
+
+  if (!email.endsWith('@gmail.com')) {
+    if (errEl) {
+      errEl.textContent = 'Chỉ chấp nhận địa chỉ email kết thúc bằng @gmail.com';
+      errEl.style.display = 'block';
+    }
+    emailInput.focus();
     return;
   }
-  const emailInput = document.getElementById('auth-email-input');
-  const nameInput = document.getElementById('auth-name-input');
-  if (emailInput) emailInput.value = authPendingEmail;
-  if (nameInput) nameInput.value = authPendingName;
-  await handleSendOtp();
-}
 
-// Quay lại bước nhập email
-function backToEmailStep() {
-  document.getElementById('auth-step-otp').style.display = 'none';
-  document.getElementById('auth-step-email').style.display = 'block';
-  const emailInput = document.getElementById('auth-email-input');
-  if (emailInput) emailInput.focus();
+  if (password.length < 6) {
+    if (errEl) {
+      errEl.textContent = 'Mật khẩu phải có ít nhất 6 ký tự.';
+      errEl.style.display = 'block';
+    }
+    passwordInput.focus();
+    return;
+  }
+
+  if (password !== confirm) {
+    if (errEl) {
+      errEl.textContent = 'Mật khẩu xác nhận không khớp. Vui lòng nhập lại!';
+      errEl.style.display = 'block';
+    }
+    confirmInput.focus();
+    return;
+  }
+
+  btnRegister.disabled = true;
+  btnRegister.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang tạo tài khoản...';
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, name }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (parseErr) {
+      throw new Error('Máy chủ đang khởi động lại. Vui lòng thử lại sau vài giây!');
+    }
+
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Đăng ký thất bại.');
+    }
+
+    // Lưu thông tin người dùng vào LocalStorage
+    localStorage.setItem('meetflow-user', JSON.stringify(data.user));
+    closeAuthModal();
+    checkAuthState();
+    showAuthToast(`Chào mừng ${data.user.name}! Tạo tài khoản thành công.`, 'success');
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (errEl) {
+      if (err.name === 'AbortError') {
+        errEl.textContent = 'Máy chủ đang khởi động lại. Vui lòng thử lại sau 5 giây!';
+      } else {
+        errEl.textContent = err.message || 'Lỗi đăng ký.';
+      }
+      errEl.style.display = 'block';
+    }
+  } finally {
+    btnRegister.disabled = false;
+    btnRegister.innerHTML = '<i class="fas fa-user-plus"></i> <span>Tạo tài khoản</span>';
+  }
 }
 
 // Hiển thị thông báo Toast nhẹ
